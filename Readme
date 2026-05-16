@@ -1,0 +1,318 @@
+# 💱 API de Conversion de Devises
+
+> Projet 3 — Java Spring Boot | KFOKAM48
+
+API REST Spring Boot qui convertit des montants entre devises en temps réel,
+en récupérant les taux de change dynamiquement depuis **ExchangeRate-API**.
+
+---
+
+## 📌 Table des matières
+
+- [Architecture](#architecture)
+- [Stack technologique](#stack-technologique)
+- [Prérequis](#prérequis)
+- [Configuration de la clé API](#configuration-de-la-clé-api)
+- [Démarrage](#démarrage)
+- [Tester l'API](#tester-lapi)
+- [Endpoints](#endpoints)
+- [Gestion des erreurs](#gestion-des-erreurs)
+- [Cache des taux de change](#cache-des-taux-de-change)
+- [Structure du projet](#structure-du-projet)
+
+---
+
+## 🏗️ Architecture
+
+```
+                    ┌─────────────────────────────────────────┐
+                    │         Currency API (Spring Boot)        │
+                    │                                           │
+  Client HTTP ───►  │  Controller  →  Service  →  Client       │
+                    │                              (WebClient)  │
+                    │                                    │      │
+                    │           ┌────────────────────────┘      │
+                    │           ▼                               │
+                    │      [ Cache Caffeine 30 min ]            │
+                    └─────────────────────────────────────────-─┘
+                                         │ (si cache miss)
+                                         ▼
+                            ┌────────────────────────┐
+                            │  ExchangeRate-API       │
+                            │  (API externe)          │
+                            │  v6.exchangerate-api.com│
+                            └────────────────────────┘
+```
+
+**Flux de conversion :**
+1. Le client envoie `GET /api/v1/convert?from=EUR&to=XAF&amount=100`
+2. Le `CurrencyController` valide les paramètres
+3. Le `CurrencyConversionService` demande les taux au `ExchangeRateClient`
+4. Le client vérifie d'abord le **cache Caffeine** (TTL: 30 min)
+5. Si cache miss → appel `WebClient` vers l'API externe
+6. Le service calcule avec `BigDecimal` (précision financière)
+7. La réponse JSON structurée est retournée
+
+---
+
+## 🛠️ Stack technologique
+
+| Technologie          | Version | Rôle                                         |
+|----------------------|---------|----------------------------------------------|
+| Java                 | 17      | Langage                                      |
+| Spring Boot          | 3.2.0   | Framework principal                          |
+| Spring WebClient     | 6.x     | Client HTTP réactif (appel API externe)      |
+| Reactor Netty        | —       | Transport HTTP avec timeouts configurables   |
+| Caffeine Cache       | —       | Cache en mémoire haute performance (30 min)  |
+| BigDecimal           | —       | Calculs financiers précis (pas de double !)  |
+| Lombok               | —       | Réduction boilerplate                        |
+| SpringDoc OpenAPI    | 2.3.0   | Swagger UI avec exemples de requêtes         |
+| JUnit 5 + Mockito    | —       | Tests unitaires                              |
+| ExchangeRate-API v6  | —       | Source des taux de change (API externe)      |
+
+---
+
+## ✅ Prérequis
+
+- **Java 17+**
+- **Maven 3.9+**
+- **Clé API ExchangeRate** (gratuite, voir ci-dessous)
+
+---
+
+## 🔑 Configuration de la clé API
+
+### Étape 1 — Obtenir une clé gratuite
+
+1. Aller sur [https://www.exchangerate-api.com](https://www.exchangerate-api.com)
+2. Cliquer **"Get Free Key"**
+3. Créer un compte avec votre email
+4. Copier la clé API reçue (format : `abc123def456...`)
+
+Le plan gratuit offre **1 500 requêtes/mois** — largement suffisant grâce au cache.
+
+### Étape 2 — Configurer la clé
+
+**Option A — Dans `application.properties`** (développement) :
+```properties
+app.exchange.api.key=VOTRE_CLE_API_ICI
+```
+
+**Option B — Variable d'environnement** (recommandé en production) :
+```bash
+export EXCHANGE_API_KEY=votre_cle_api_ici
+mvn spring-boot:run
+```
+
+**Option C — Au démarrage Maven** :
+```bash
+mvn spring-boot:run -Dspring-boot.run.arguments=--app.exchange.api.key=votre_cle
+```
+
+---
+
+## 🚀 Démarrage
+
+```bash
+# 1. Cloner
+git clone https://github.com/kfokam48/currency-api.git
+cd currency-api
+
+# 2. Configurer la clé API (voir ci-dessus)
+
+# 3. Compiler et lancer
+mvn clean install
+mvn spring-boot:run
+
+# Ou avec la clé en variable d'env
+EXCHANGE_API_KEY=votre_cle mvn spring-boot:run
+```
+
+L'API démarre sur **http://localhost:8080**
+
+---
+
+## 🧪 Tester l'API
+
+### Via Swagger UI (recommandé)
+
+🔗 **http://localhost:8080/swagger-ui.html**
+
+La documentation Swagger inclut des exemples de requêtes prêts à l'emploi.
+Cliquer sur un endpoint → **Try it out** → remplir les champs → **Execute**.
+
+---
+
+### Via cURL
+
+**Convertir 100 EUR en Francs CFA (XAF) :**
+```bash
+curl "http://localhost:8080/api/v1/convert?from=EUR&to=XAF&amount=100"
+```
+
+Réponse :
+```json
+{
+  "success": true,
+  "message": "Conversion effectuée avec succès",
+  "data": {
+    "fromCurrency": "EUR",
+    "toCurrency": "XAF",
+    "originalAmount": 100.00,
+    "convertedAmount": 65596.00,
+    "exchangeRate": 655.96,
+    "inverseRate": 0.001525,
+    "formula": "100.00 EUR × 655.96 = 65596.00 XAF",
+    "convertedAt": "2024-01-15T10:30:00",
+    "rateSource": "ExchangeRate-API (cache 30 min)"
+  },
+  "timestamp": "2024-01-15T10:30:00"
+}
+```
+
+**Autres exemples :**
+```bash
+# 1000 USD en Euros
+curl "http://localhost:8080/api/v1/convert?from=USD&to=EUR&amount=1000"
+
+# 50 000 XAF en Dollars
+curl "http://localhost:8080/api/v1/convert?from=XAF&to=USD&amount=50000"
+
+# Tous les taux de change pour l'Euro
+curl "http://localhost:8080/api/v1/currencies/EUR/rates"
+
+# Taux depuis le Dollar
+curl "http://localhost:8080/api/v1/currencies/USD/rates"
+```
+
+---
+
+### Via Postman
+
+1. `GET http://localhost:8080/api/v1/convert`
+2. Onglet **Params** :
+   - `from` : `EUR`
+   - `to` : `XAF`
+   - `amount` : `100`
+3. **Send**
+
+---
+
+## 🔗 Endpoints
+
+| Méthode | Endpoint                        | Description                          | Auth |
+|---------|---------------------------------|--------------------------------------|------|
+| `GET`   | `/api/v1/convert`               | Convertir un montant                 | —    |
+| `GET`   | `/api/v1/currencies/{code}/rates` | Tous les taux pour une devise      | —    |
+
+### Paramètres de `/api/v1/convert`
+
+| Paramètre | Type        | Requis | Description                          | Exemple  |
+|-----------|-------------|--------|--------------------------------------|----------|
+| `from`    | string (3)  | ✅     | Code ISO 4217 de la devise source    | `EUR`    |
+| `to`      | string (3)  | ✅     | Code ISO 4217 de la devise cible     | `XAF`    |
+| `amount`  | decimal     | ✅     | Montant à convertir (> 0)            | `100.00` |
+
+---
+
+## ❌ Gestion des erreurs
+
+Chaque erreur retourne un JSON structuré avec un message clair :
+
+```json
+{
+  "success": false,
+  "message": "Devise 'XYZ' inconnue ou non supportée.",
+  "timestamp": "2024-01-15T10:30:00"
+}
+```
+
+| Code HTTP | Cause                                              |
+|-----------|----------------------------------------------------|
+| `400`     | Paramètre manquant, montant négatif, code invalide |
+| `404`     | Devise source ou cible inconnue                    |
+| `503`     | API externe indisponible / quota dépassé           |
+| `504`     | Timeout — API externe trop lente                   |
+| `500`     | Erreur interne inattendue                          |
+
+---
+
+## ⚡ Cache des taux de change
+
+Les taux sont mis en cache **30 minutes** avec **Caffeine** pour :
+- Éviter de surcharger l'API externe
+- Respecter le quota gratuit (1500 req/mois → largement suffisant)
+- Réduire la latence (réponse immédiate sans appel réseau)
+
+| Paramètre       | Valeur par défaut | Config dans `application.properties`    |
+|-----------------|-------------------|-----------------------------------------|
+| TTL             | 30 minutes        | `app.cache.exchange-rates.ttl-minutes`  |
+| Taille max      | 100 entrées       | `app.cache.exchange-rates.max-size`     |
+
+---
+
+## 🧪 Lancer les tests
+
+```bash
+mvn test
+```
+
+Tests inclus :
+- Conversion EUR → XAF (nominal)
+- Conversion EUR → USD (nominal)
+- Normalisation des codes minuscules
+- Même devise (pas d'appel API)
+- Taux inverse calculé
+- Devise cible inconnue (→ exception)
+- Devise source inconnue (→ exception)
+- `getRates` nominal + normalisation
+
+---
+
+## 📁 Structure du projet
+
+```
+currency-api/
+├── src/
+│   ├── main/
+│   │   ├── java/com/kfokam/currencyapi/
+│   │   │   ├── CurrencyApiApplication.java          ← Point d'entrée
+│   │   │   ├── config/
+│   │   │   │   ├── ExchangeRateApiProperties.java   ← Propriétés typées API externe
+│   │   │   │   ├── CacheProperties.java             ← Propriétés typées cache
+│   │   │   │   ├── WebClientConfig.java             ← Config WebClient (timeouts, logs)
+│   │   │   │   ├── CacheConfig.java                 ← Config Caffeine (TTL, eviction)
+│   │   │   │   └── SwaggerConfig.java               ← Documentation OpenAPI
+│   │   │   ├── client/
+│   │   │   │   └── ExchangeRateClient.java          ← Appels WebClient + @Cacheable
+│   │   │   ├── service/
+│   │   │   │   └── CurrencyConversionService.java   ← Logique métier (BigDecimal)
+│   │   │   ├── controller/
+│   │   │   │   └── CurrencyController.java          ← Endpoints REST + Swagger
+│   │   │   ├── model/
+│   │   │   │   └── ExchangeRateApiResponse.java     ← Modèle JSON de l'API externe
+│   │   │   ├── dto/
+│   │   │   │   └── CurrencyDTOs.java               ← Tous les DTOs (Request/Response)
+│   │   │   ├── exception/
+│   │   │   │   ├── CurrencyExceptions.java          ← Exceptions métier typées
+│   │   │   │   └── GlobalExceptionHandler.java      ← Gestionnaire centralisé
+│   │   │   └── util/
+│   │   │       └── CurrencyCodeValidator.java       ← Validation + normalisation ISO 4217
+│   │   └── resources/
+│   │       └── application.properties               ← Config (clé API, cache, timeouts)
+│   └── test/
+│       └── java/com/kfokam/currencyapi/
+│           └── CurrencyConversionServiceTest.java   ← 9 tests unitaires Mockito
+├── pom.xml
+└── README.md
+```
+
+---
+
+## 👤 Auteur
+
+**KFOKAM48** — Projet de formation Java Spring Boot
+
+---
+
+*Alimenté par ⚡ ExchangeRate-API • Construit avec 🌿 Spring Boot*
